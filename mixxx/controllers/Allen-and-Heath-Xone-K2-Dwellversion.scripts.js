@@ -593,7 +593,7 @@ XoneK2.Deck = function(column, deckNumber, midiChannel) {
     });
 
     this.encoderPress = new components.Button({
-        outKey: 'loop_enabled',
+        outKey: 'play',
         color: XoneK2.color.green,
         unshift: function() {
             this.group = theDeck.deckString;
@@ -734,7 +734,7 @@ XoneK2.Deck = function(column, deckNumber, midiChannel) {
             // }
             // this.inKey = 'mute';
             // this.outKey = 'mute';
-            this.color = XoneK2.color.red;
+            this.color = XoneK2.color.amber;
             this.connect();
             this.trigger();
         },
@@ -763,7 +763,7 @@ XoneK2.Deck = function(column, deckNumber, midiChannel) {
             this.type = components.Button.prototype.types.push;
             this.inKey = 'filterLowKill';
             this.outKey = 'filterLowKill';
-            this.color = XoneK2.color.red;
+            this.color = XoneK2.color.amber;
             this.connect();
             this.trigger();
         },
@@ -772,7 +772,7 @@ XoneK2.Deck = function(column, deckNumber, midiChannel) {
             this.type = components.Button.prototype.types.toggle;
             this.inKey = 'filterLowKill';
             this.outKey = 'filterLowKill';
-            this.color = XoneK2.color.red;
+            this.color = XoneK2.color.amber;
             this.connect();
             this.trigger();
         },
@@ -1340,7 +1340,7 @@ XoneK2.EffectUnit = function(column, unitNumber, midiChannel, twoDeck, deckContr
 
             this.encoderPress = new components.Button({
                 outKey: 'loop_enabled',
-                color: XoneK2.color.green,
+                color: XoneK2.color.amber,
                 unshift: function() {
                     this.group = deckString;
                     // this.inKey = 'loop_exit';
