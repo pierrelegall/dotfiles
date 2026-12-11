@@ -215,96 +215,142 @@ XoneK2.shiftButton = function(channel, control, value, status) {
     }
 };
 
-// Slip + loop restore: hold to enable slip mode and remember the current loop.
-// On release, leave slip mode and restore the loop exactly as it was before the press.
-XoneK2.slipLoop = { saved: {}, foldTimers: {} };
+// Slip + loop restore key: hold to slip, release to come back to where the track
+// would be, with the loop exactly as it was on press (enabled state, points, size).
+// While held, the loop can be enabled and resized freely; it is all undone on release.
+//
+// Mixxx behaviours this works around:
+// - The jump back from slip happens on the next audio buffer, not when slip_enabled
+//   is set, so everything that reads the position runs in timed steps afterwards.
+// - Mixxx wraps its slip position into the *current* loop if that loop was enabled
+//   before slip; resizing the loop while slipping would shift where we come back.
+//
+// Not handled (untested): Mixxx loop rolls (beatlooproll_*) turn slip off when
+// released, so using one while the key is held ends the slip early.
+XoneK2.slipLoop = {
+    // Delay between steps. Must exceed 2 audio buffers (worst case for a seek to be
+    // applied): fine up to a ~14 ms audio buffer.
+    STEP_MS: 30,
+    held: {},      // group -> loop state saved on press, while the key is held
+    restoring: {}, // group -> loop state being restored, until its steps are done
+    timers: {},    // group -> pending step timer
+};
 
 XoneK2.slipLoop.press = function(group) {
-    // Cancel a fold/phase-resync still pending from a previous release, so it
-    // does not move the playhead while slip is on again.
-    if (XoneK2.slipLoop.foldTimers[group]) {
-        engine.stopTimer(XoneK2.slipLoop.foldTimers[group]);
-        XoneK2.slipLoop.foldTimers[group] = 0;
-    }
-    XoneK2.slipLoop.saved[group] = {
+    var sl = XoneK2.slipLoop;
+    // Pressed again before the previous restore finished: the loop is not fully
+    // back yet, so keep the state that restore was putting back.
+    var pending = sl.restoring[group];
+    sl.cancelSteps(group);
+    sl.held[group] = pending || {
         enabled: engine.getValue(group, 'loop_enabled'),
         start: engine.getValue(group, 'loop_start_position'),
         end: engine.getValue(group, 'loop_end_position'),
-        // loop_double/loop_halve/beatloop_size only resize the loop when its length
-        // matches beatloop_size, so the size must be restored together with the points.
+        // Loop double/halve and beatloop_size only resize a loop whose length matches
+        // beatloop_size, so the size is restored along with the points.
         size: engine.getValue(group, 'beatloop_size'),
     };
     engine.setValue(group, 'slip_enabled', 1);
-};
-
-// Wrap the playhead back into [start, end) if it is outside. Returns true if it seeked.
-XoneK2.slipLoop.fold = function(group, s) {
-    var samples = engine.getValue(group, 'track_samples');
-    var pos = engine.getValue(group, 'playposition') * samples;
-    var len = s.end - s.start;
-    if (samples > 0 && (pos < s.start || pos >= s.end)) {
-        pos = s.start + (((pos - s.start) % len) + len) % len;
-        engine.setValue(group, 'playposition', pos / samples);
-        return true;
-    }
-    return false;
+    sl.detachSlipFromLoop(group);
 };
 
 XoneK2.slipLoop.release = function(group) {
-    var s = XoneK2.slipLoop.saved[group];
-    if (!s) {
-        // Release without a matching press (e.g. already released when supershift
-        // engaged): don't touch the current loop.
-        engine.setValue(group, 'slip_enabled', 0);
-        return;
+    var sl = XoneK2.slipLoop;
+    var state = sl.held[group];
+    delete sl.held[group];
+    engine.setValue(group, 'slip_enabled', 0);
+    // A release without a matching press (the key was already released when
+    // supershift engaged) leaves the current loop alone.
+    if (state) {
+        sl.restore(group, state);
     }
+};
+
+// Call with slip just turned off. Puts the saved loop points and size back now,
+// then, in steps once the jump back has happened: folds the playhead into the loop
+// and re-enables it, then re-aligns phase.
+XoneK2.slipLoop.restore = function(group, state) {
+    var sl = XoneK2.slipLoop;
     // Disable any loop made while slipping so it does not catch the jump back.
     if (engine.getValue(group, 'loop_enabled')) {
         engine.setValue(group, 'reloop_toggle', 1);
     }
-    // Leaving slip mode jumps the playhead to the background position. The jump
-    // is done by the audio thread on its next buffer, not right now.
-    engine.setValue(group, 'slip_enabled', 0);
-    delete XoneK2.slipLoop.saved[group];
-    // Size first: setting it may resize the current (temporary) loop, which the
-    // positions below then overwrite.
-    engine.setValue(group, 'beatloop_size', s.size);
-    engine.setValue(group, 'loop_start_position', s.start);
-    engine.setValue(group, 'loop_end_position', s.end);
-    var restoreLoop = s.enabled && s.start >= 0 && s.end > s.start;
-    if (restoreLoop) {
-        engine.setValue(group, 'loop_enabled', 1); // enable without any jump
-    }
-    // Everything below must wait for the deferred slip jump (next audio buffer).
-    if (XoneK2.slipLoop.foldTimers[group]) {
-        engine.stopTimer(XoneK2.slipLoop.foldTimers[group]);
-    }
-    XoneK2.slipLoop.foldTimers[group] = engine.beginTimer(30, function() {
-        XoneK2.slipLoop.foldTimers[group] = 0;
-        // Mixxx keeps the slip position inside a loop that was already on before slip,
-        // but not after loop rolls or loop changes: fold the playhead back into the loop.
-        var folded = restoreLoop && engine.getValue(group, 'loop_enabled') &&
-            XoneK2.slipLoop.fold(group, s);
-        // Mixxx advances the slip position at the rate frozen when slip was enabled.
-        // A sync follower's rate includes small phase corrections, so the follower
-        // comes back slightly out of phase. Re-align it with the leader. If we just
-        // seeked, wait one more tick so the phase sync sees the new position.
-        if (folded) {
-            XoneK2.slipLoop.foldTimers[group] = engine.beginTimer(30, function() {
-                XoneK2.slipLoop.foldTimers[group] = 0;
-                XoneK2.slipLoop.resyncPhase(group);
-            }, true);
-        } else {
-            XoneK2.slipLoop.resyncPhase(group);
-        }
-    }, true);
+    // Size first: it may resize the current loop, which the points then overwrite.
+    engine.setValue(group, 'beatloop_size', state.size);
+    engine.setValue(group, 'loop_start_position', state.start);
+    engine.setValue(group, 'loop_end_position', state.end);
+    var restoreLoop = state.enabled && state.start >= 0 && state.end > state.start;
+
+    sl.runSteps(group, [
+        function() {
+            // Re-enable the loop only now: enabled before the jump, a jump past its
+            // end would be caught at the loop start, losing phase.
+            if (restoreLoop) {
+                sl.foldIntoLoop(group, state);
+                engine.setValue(group, 'loop_enabled', 1); // never jumps
+            }
+        },
+        function() {
+            sl.resyncPhase(group);
+            delete sl.restoring[group];
+        },
+    ]);
+    // After runSteps, which cancels (and forgets) any previous restore.
+    sl.restoring[group] = state;
 };
 
-// sync_mode: 0 = off, 1 = follower, 2 = implicit leader, 3 = explicit leader.
+// Mixxx only wraps its slip position into the loop if that loop was enabled before
+// slip (a flag updated whenever looping is enabled or disabled). Toggling the loop
+// off and on while slipping clears it: the slip position then runs straight on, and
+// restore() folds it into the saved loop. The playhead is inside the loop: no jump.
+XoneK2.slipLoop.detachSlipFromLoop = function(group) {
+    if (engine.getValue(group, 'loop_enabled')) {
+        engine.setValue(group, 'reloop_toggle', 1);
+        engine.setValue(group, 'reloop_toggle', 1);
+    }
+};
+
+// Move the playhead into [start, end), keeping its phase in the loop.
+XoneK2.slipLoop.foldIntoLoop = function(group, state) {
+    var samples = engine.getValue(group, 'track_samples');
+    var pos = engine.getValue(group, 'playposition') * samples;
+    if (samples > 0 && (pos < state.start || pos >= state.end)) {
+        var len = state.end - state.start;
+        pos = state.start + (((pos - state.start) % len) + len) % len;
+        engine.setValue(group, 'playposition', pos / samples);
+    }
+};
+
+// Mixxx advances the slip position at the rate frozen when slip was enabled. A sync
+// follower's rate includes phase corrections, so it comes back slightly out of
+// phase: re-align it with the leader. (sync_mode 1 = follower.)
 XoneK2.slipLoop.resyncPhase = function(group) {
     if (engine.getValue(group, 'sync_mode') === 1 && engine.getValue(group, 'play')) {
         engine.setValue(group, 'beatsync_phase', 1);
     }
+};
+
+// Run steps STEP_MS apart, so a seek in one step is applied by the audio thread
+// before the next one reads the position. Replaces any steps still pending.
+XoneK2.slipLoop.runSteps = function(group, steps) {
+    var sl = XoneK2.slipLoop;
+    sl.cancelSteps(group);
+    var next = function() {
+        sl.timers[group] = 0;
+        steps.shift()();
+        if (steps.length > 0) {
+            sl.timers[group] = engine.beginTimer(sl.STEP_MS, next, true);
+        }
+    };
+    sl.timers[group] = engine.beginTimer(sl.STEP_MS, next, true);
+};
+
+XoneK2.slipLoop.cancelSteps = function(group) {
+    if (XoneK2.slipLoop.timers[group]) {
+        engine.stopTimer(XoneK2.slipLoop.timers[group]);
+        XoneK2.slipLoop.timers[group] = 0;
+    }
+    delete XoneK2.slipLoop.restoring[group];
 };
 
 // The Xone K2 uses different control numbers (second MIDI byte) to distinguish between
@@ -475,7 +521,7 @@ XoneK2.Deck = function(column, deckNumber, midiChannel) {
             this.disconnect();
             // The release of a held slip key would go to beats_translate_curpos
             // after this, leaving slip on: release it now.
-            if (XoneK2.slipLoop.saved[theDeck.deckString]) {
+            if (XoneK2.slipLoop.held[theDeck.deckString]) {
                 XoneK2.slipLoop.release(theDeck.deckString);
             }
             delete this.input; // drop the unshift input override, use the prototype's
