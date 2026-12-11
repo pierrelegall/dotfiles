@@ -108,9 +108,13 @@ XoneK2.shutdown = function(id) {
     var turnOff = function(component) {
         component.send(0);
     };
-    for (var z = 1; z <= 4; z++) {
-        XoneK2.controllers[XoneK2.effectsMidiChannel].columns[z].forEachComponent(turnOff);
-        XoneK2.controllers[XoneK2.decksMidiChannel].columns[z].forEachComponent(turnOff);
+    for (var ch = 0; ch <= 0xF; ++ch) {
+        for (var z = 1; z <= 4; z++) {
+            var column = XoneK2.controllers[ch].columns[z];
+            if (column instanceof components.ComponentContainer) {
+                column.forEachComponent(turnOff);
+            }
+        }
     }
 }
 
@@ -180,13 +184,11 @@ XoneK2.decksBottomRightEncoderPress = function(channel, control, value, status) 
 
 XoneK2.decksBottomRightEncoder = function(channel, control, value, status) {
     if (!XoneK2.controllers[channel].isShifted) {
-        var bpm = engine.getValue("[InternalClock]", "bpm");
         if (value === 1) {
             engine.setValue("[Playlist]", "SelectNextTrack", 1);
         } else {
             engine.setValue("[Playlist]", "SelectPrevTrack", 1);
         }
-        engine.setValue("[InternalClock]", "bpm", bpm);
     } else {
         var gain = engine.getValue("[Master]", "gain");
         if (value === 1) {
@@ -375,7 +377,7 @@ XoneK2.Deck = function(column, deckNumber, midiChannel) {
         },
         supershift: function() {
             this.input = function(channel, control, value, status) {
-                direction = (value === 1) ? 1 : -1;
+                var direction = (value === 1) ? 1 : -1;
                 engine.setValue(this.group, "jog", direction * 0.5);
             };
         },
@@ -448,7 +450,9 @@ XoneK2.Deck = function(column, deckNumber, midiChannel) {
             this.outKey = 'slip_enabled';
             this.color = XoneK2.color.red;
             this.input = function(channel, control, value, status) {
-                // The K2 sends note-off on release: use isPress (status-based), not value.
+                // Use isPress (status-based, see override above), not value > 0: the
+                // K2's note-off velocity is unverified, but this file's isPress
+                // override suggests it may be non-zero on release.
                 if (this.isPress(channel, control, value, status)) {
                     XoneK2.slipLoop.press(theDeck.deckString);
                 } else {
@@ -664,9 +668,9 @@ XoneK2.Deck = function(column, deckNumber, midiChannel) {
             // Mixxx has no built-in control to reset the rate to the track's
             // original BPM, so we work around it by setting rate to 0.0
             // (center of the rate slider = no pitch adjustment).
-            // value > 0 filters out the button release message (value == 0),
+            // isPress filters out the button release message (note-off),
             // so the action only fires once on press.
-            if (XoneK2.controllers[channel].isShifted && value > 0) {
+            if (XoneK2.controllers[channel].isShifted && this.isPress(channel, _control, value, _status)) {
                 engine.setValue(theDeck.deckString, 'rate', 0.0);
             } else {
                 components.Button.prototype.input.apply(this, arguments);
@@ -866,8 +870,7 @@ XoneK2.decksLayerButton = function(channel, control, value, status) {
             // Shift button is still held down, so exit supershift mode by going back to
             // plain shift mode
             var shift = function(c) {
-                // c.shift !== undefined ?
-                if (c.supershift !== undefined) {
+                if (c.supershift !== undefined && typeof c.shift === 'function') {
                     c.shift();
                 }
             };
@@ -1036,7 +1039,6 @@ XoneK2.EffectUnit = function(column, unitNumber, midiChannel, twoDeck, deckContr
 
         this.encoder = new components.Encoder({
             unshift: function() {
-                this.type = components.Button.prototype.types.toggle;
                 this.input = function(channel, control, value, status) {
                     // direction = (value === 1) ? 1 : -1;
                     // var gain = engine.getValue(this.group, "pregain");
@@ -1053,7 +1055,7 @@ XoneK2.EffectUnit = function(column, unitNumber, midiChannel, twoDeck, deckContr
             },
             shift: function() {
                 this.input = function(channel, control, value, status) {
-                    direction = (value === 1) ? 1 : -1;
+                    var direction = (value === 1) ? 1 : -1;
                     var gain = engine.getValue(deckString, "pregain");
                     engine.setValue(deckString, "pregain", gain + 0.025 * direction);
                     // var direction = (value === 1) ? 1 : -1;
@@ -1062,7 +1064,7 @@ XoneK2.EffectUnit = function(column, unitNumber, midiChannel, twoDeck, deckContr
             },
             supershift: function() {
                 this.input = function(channel, control, value, status) {
-                    direction = (value === 1) ? 1 : -1;
+                    var direction = (value === 1) ? 1 : -1;
                     engine.setValue(deckString, "jog", direction * 0.5);
                 };
                 // TODO: does not work, don't know why :o
