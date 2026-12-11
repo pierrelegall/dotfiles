@@ -37,10 +37,11 @@ for (var ch = 0; ch <= 0xF; ++ch) {
     XoneK2.controllers[ch] = [];
     XoneK2.controllers[ch].columns = [];
     XoneK2.controllers[ch].isShifted = false;
+    XoneK2.controllers[ch].isSuperShifted = false; // layer button held
     XoneK2.controllers[ch].leftEncoderIsPressed = false;
     XoneK2.controllers[ch].rightEncoderIsPressed = false;
     XoneK2.controllers[ch].deckPicked = false;
-    // This gets incremented to 0 by the init function calling XoneK2.decksLayerButton
+    // This gets incremented to 0 by the init function calling XoneK2.cycleDeckLayer
     XoneK2.controllers[ch].deckLayerIndex = -1;
     XoneK2.controllers[ch].focusedEffectUnit = 1;
     XoneK2.controllers[ch].singleEffectUnitModeActive = false;
@@ -54,42 +55,42 @@ XoneK2.init = function(id) {
     XoneK2.controllers[channel].columns[2] = new XoneK2.EffectUnit(2, 1, channel, true, 1);
     XoneK2.controllers[channel].columns[3] = new XoneK2.EffectUnit(3, 2, channel, true, 2);
     XoneK2.controllers[channel].columns[4] = new XoneK2.Deck(4, 2, channel);
-    XoneK2.decksLayerButton(channel, null, null, 0x90 + channel, null);
+    XoneK2.cycleDeckLayer(channel, 0x90 + channel);
 
     channel = XoneK2.decksInMiddleMidiChannel;
     XoneK2.controllers[channel].columns[1] = new XoneK2.EffectUnit(1, 1, channel, true);
     XoneK2.controllers[channel].columns[2] = new XoneK2.Deck(2, 1, channel);
     XoneK2.controllers[channel].columns[3] = new XoneK2.Deck(3, 2, channel);
     XoneK2.controllers[channel].columns[4] = new XoneK2.EffectUnit(4, 2, channel, true);
-    XoneK2.decksLayerButton(channel, null, null, 0x90 + channel, null);
+    XoneK2.cycleDeckLayer(channel, 0x90 + channel);
 
     channel = XoneK2.decksOnLeftMidiChannel;
     XoneK2.controllers[channel].columns[1] = new XoneK2.Deck(1, 1, channel);
     XoneK2.controllers[channel].columns[2] = new XoneK2.Deck(2, 2, channel);
     XoneK2.controllers[channel].columns[3] = new XoneK2.EffectUnit(3, 1, channel, true);
     XoneK2.controllers[channel].columns[4] = new XoneK2.EffectUnit(4, 2, channel, true);
-    XoneK2.decksLayerButton(channel, null, null, 0x90 + channel, null);
+    XoneK2.cycleDeckLayer(channel, 0x90 + channel);
 
     channel = XoneK2.decksOnRightMidiChannel;
     XoneK2.controllers[channel].columns[1] = new XoneK2.EffectUnit(1, 1, channel, true);
     XoneK2.controllers[channel].columns[2] = new XoneK2.EffectUnit(2, 2, channel, true);
     XoneK2.controllers[channel].columns[3] = new XoneK2.Deck(3, 1, channel);
     XoneK2.controllers[channel].columns[4] = new XoneK2.Deck(4, 2, channel);
-    XoneK2.decksLayerButton(channel, null, null, 0x90 + channel, null);
+    XoneK2.cycleDeckLayer(channel, 0x90 + channel);
 
     channel = XoneK2.fourDecksMidiChannel3124;
     XoneK2.controllers[channel].columns[1] = new XoneK2.Deck(1, 3, channel);
     XoneK2.controllers[channel].columns[2] = new XoneK2.Deck(2, 1, channel);
     XoneK2.controllers[channel].columns[3] = new XoneK2.Deck(3, 2, channel);
     XoneK2.controllers[channel].columns[4] = new XoneK2.Deck(4, 4, channel);
-    XoneK2.decksLayerButton(channel, null, null, 0x90 + channel, null);
+    XoneK2.cycleDeckLayer(channel, 0x90 + channel);
 
     channel = XoneK2.fourDecksMidiChannel1234;
     XoneK2.controllers[channel].columns[1] = new XoneK2.Deck(1, 1, channel);
     XoneK2.controllers[channel].columns[2] = new XoneK2.Deck(2, 2, channel);
     XoneK2.controllers[channel].columns[3] = new XoneK2.Deck(3, 3, channel);
     XoneK2.controllers[channel].columns[4] = new XoneK2.Deck(4, 4, channel);
-    XoneK2.decksLayerButton(channel, null, null, 0x90 + channel, null);
+    XoneK2.cycleDeckLayer(channel, 0x90 + channel);
 
     channel = XoneK2.fourEffectsMidiChannel3124;
     XoneK2.controllers[channel].columns[1] = new XoneK2.EffectUnit(1, 3, channel);
@@ -202,17 +203,20 @@ XoneK2.decksBottomRightEncoder = function(channel, control, value, status) {
 
 XoneK2.shiftButton = function(channel, control, value, status) {
     XoneK2.controllers[channel].isShifted = (status & 0xF0) === 0x90;
-    if (XoneK2.controllers[channel].isShifted) {
-        for (var z = 1; z <= 4; z++) {
-            XoneK2.controllers[channel].columns[z].shift();
+    for (var z = 1; z <= 4; z++) {
+        var column = XoneK2.controllers[channel].columns[z];
+        // While the layer button is held, deck columns stay in supershift; its
+        // release applies the shift state.
+        if (XoneK2.controllers[channel].isSuperShifted && column instanceof components.Deck) {
+            continue;
         }
-        midi.sendShortMsg(status, 0x0F, 0x7F);
-    } else {
-        for (var z = 1; z <= 4; z++) {
-            XoneK2.controllers[channel].columns[z].unshift();
+        if (XoneK2.controllers[channel].isShifted) {
+            column.shift();
+        } else {
+            column.unshift();
         }
-        midi.sendShortMsg(status, 0x0F, 0x00);
     }
+    midi.sendShortMsg(status, 0x0F, XoneK2.controllers[channel].isShifted ? 0x7F : 0x00);
 };
 
 // Slip + loop restore key: hold to slip, release to come back to where the track
@@ -868,68 +872,77 @@ XoneK2.Deck = function(column, deckNumber, midiChannel) {
 };
 XoneK2.Deck.prototype = new components.Deck();
 
+// Applies a shift mode ('shift', 'unshift' or 'supershift') to the deck columns
+// only: supershift exists only there. Components without a supershift mode are
+// left alone, as they don't change in supershift.
+XoneK2.setDecksShiftMode = function(channel, mode) {
+    var apply = function(c) {
+        if (c.supershift !== undefined && typeof c[mode] === 'function') {
+            c[mode]();
+        }
+    };
+    for (var x = 1; x <= 4; ++x) {
+        var deckColumn = XoneK2.controllers[channel].columns[x];
+        if (!(deckColumn instanceof components.Deck)) {
+            continue;
+        }
+        deckColumn.forEachComponent(apply);
+        deckColumn.bottomButtons.forEachComponent(apply);
+    }
+};
+
+XoneK2.cycleDeckLayer = function(channel, status) {
+    XoneK2.controllers[channel].deckLayerIndex++;
+    if (XoneK2.controllers[channel].deckLayerIndex === XoneK2.deckBottomButtonLayers.length) {
+        XoneK2.controllers[channel].deckLayerIndex = 0;
+    }
+    var newLayer = XoneK2.deckBottomButtonLayers[XoneK2.controllers[channel].deckLayerIndex];
+
+    for (var x = 1; x <= 4; ++x) {
+        var deckColumn = XoneK2.controllers[channel].columns[x];
+        if (!(deckColumn instanceof components.Deck)) {
+            continue;
+        }
+
+        // Layers are cycled with shift held, and only the shown layer follows
+        // shift: leave the hidden one unshifted, put the shown one in the
+        // current mode. A mode change may connect (intro_outro buttons), so it
+        // goes before disconnect.
+        deckColumn.bottomButtons.forEachComponent(function(c) {
+            if (typeof c.unshift === 'function') {
+                c.unshift();
+            }
+            c.disconnect();
+        });
+        deckColumn.bottomButtons = deckColumn.bottomButtonLayers[newLayer.name];
+        var mode = XoneK2.controllers[channel].isShifted ? 'shift' : 'unshift';
+        deckColumn.bottomButtons.forEachComponent(function(c) {
+            if (typeof c[mode] === 'function') {
+                c[mode]();
+            }
+            c.disconnect();
+            c.connect();
+            c.trigger();
+        });
+    }
+    midi.sendShortMsg(status, newLayer.layerButtonNoteNumber, 0x7F);
+};
+
+// Layer button: a second shift. Hold it for supershift; shift + layer cycles the
+// deck layers.
 XoneK2.decksLayerButton = function(channel, control, value, status) {
-    if (!XoneK2.controllers[channel].isShifted) {
-        // Cycle the deck layers
-        if (components.Button.prototype.isPress(channel, control, value, status)) {
-            XoneK2.controllers[channel].deckLayerIndex++;
-            if (XoneK2.controllers[channel].deckLayerIndex === XoneK2.deckBottomButtonLayers.length) {
-                XoneK2.controllers[channel].deckLayerIndex = 0;
-            }
-            var newLayer = XoneK2.deckBottomButtonLayers[XoneK2.controllers[channel].deckLayerIndex];
-
-            for (var x = 1; x <= 4; ++x) {
-                var deckColumn = XoneK2.controllers[channel].columns[x];
-                if (!(deckColumn instanceof components.Deck)) {
-                    continue;
-                }
-
-                deckColumn.bottomButtons.forEachComponent(function(c) {
-                    c.disconnect();
-                });
-                deckColumn.bottomButtons = deckColumn.bottomButtonLayers[newLayer.name];
-                deckColumn.bottomButtons.forEachComponent(function(c) {
-                    c.connect();
-                    c.trigger();
-                });
-            }
-            midi.sendShortMsg(status, newLayer.layerButtonNoteNumber, 0x7F);
-        }
-    } else {
-        if (components.Button.prototype.isPress(channel, control, value, status)) {
-            // Activate supershift mode
-            var supershift = function(c) {
-                if (c.supershift !== undefined) {
-                    c.supershift();
-                }
-            };
-
-            for (var x = 1; x <= 4; ++x) {
-                var deckColumn = XoneK2.controllers[channel].columns[x];
-                if (!(deckColumn instanceof components.Deck)) {
-                    continue;
-                }
-                deckColumn.forEachComponent(supershift);
-                deckColumn.bottomButtons.forEachComponent(supershift);
-            }
+    var controller = XoneK2.controllers[channel];
+    if (components.Button.prototype.isPress(channel, control, value, status)) {
+        if (controller.isShifted) {
+            XoneK2.cycleDeckLayer(channel, status);
         } else {
-            // Shift button is still held down, so exit supershift mode by going back to
-            // plain shift mode
-            var shift = function(c) {
-                if (c.supershift !== undefined && typeof c.shift === 'function') {
-                    c.shift();
-                }
-            };
-
-            for (var x = 1; x <= 4; ++x) {
-                var deckColumn = XoneK2.controllers[channel].columns[x];
-                if (!(deckColumn instanceof components.Deck)) {
-                    continue;
-                }
-                deckColumn.forEachComponent(shift);
-                deckColumn.bottomButtons.forEachComponent(shift);
-            }
+            controller.isSuperShifted = true;
+            XoneK2.setDecksShiftMode(channel, 'supershift');
         }
+    } else if (controller.isSuperShifted) {
+        controller.isSuperShifted = false;
+        // Shift may have been pressed meanwhile: go back to the mode it gives.
+        XoneK2.setDecksShiftMode(channel, controller.isShifted ? 'shift' : 'unshift');
     }
 };
 
