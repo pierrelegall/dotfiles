@@ -219,9 +219,13 @@ XoneK2.shiftButton = function(channel, control, value, status) {
     midi.sendShortMsg(status, 0x0F, XoneK2.controllers[channel].isShifted ? 0x7F : 0x00);
 };
 
-// Slip + loop restore key: hold to slip, release to come back to where the track
+// Slip + loop restore key: slip on press; on slip off, come back to where the track
 // would be, with the loop exactly as it was on press (enabled state, points, size).
-// While held, the loop can be enabled and resized freely; it is all undone on release.
+// While slipping, the loop can be enabled and resized freely; it is all undone at the
+// end. Like Mixxx's FX buttons: a long press is momentary (slip off on release), a
+// short press latches (slip off on the next press).
+// Shift + key cancels instead: slip off staying where the playhead is, and the loop
+// left as it is now.
 //
 // Mixxx behaviours this works around:
 // - The jump back from slip happens on the next audio buffer, not when slip_enabled
@@ -230,14 +234,33 @@ XoneK2.shiftButton = function(channel, control, value, status) {
 //   before slip; resizing the loop while slipping would shift where we come back.
 //
 // Not handled (untested): Mixxx loop rolls (beatlooproll_*) turn slip off when
-// released, so using one while the key is held ends the slip early.
+// released, so using one while slipping ends the slip early, and the next press then
+// only restores the loop (slip itself is already off).
 XoneK2.slipLoop = {
+    // Shorter presses latch. Same as Mixxx's FX buttons (components longPressTimeout).
+    LONG_PRESS_MS: 275,
     // Delay between steps. Must exceed 2 audio buffers (worst case for a seek to be
     // applied): fine up to a ~14 ms audio buffer.
     STEP_MS: 30,
-    held: {},      // group -> loop state saved on press, while the key is held
+    held: {},      // group -> loop state saved on press, while slipping
     restoring: {}, // group -> loop state being restored, until its steps are done
     timers: {},    // group -> pending step timer
+    cancelConnections: {}, // group -> playposition connection of cancel(), until its seek
+    // A published position further than this from where the playhead should be is
+    // taken as the jump back. Position reads are up to ~2 buffers (~20 ms) old.
+    JUMP_TOLERANCE_S: 0.05,
+};
+
+// TEMPORARY debug for a jump to the track end after a slip; remove once understood.
+XoneK2.slipLoop.debug = function(group, where, state) {
+    var v = function(key) { return engine.getValue(group, key); };
+    console.warn('SLIPDBG ' + group + ' ' + where +
+        ' pos=' + v('playposition') + ' samples=' + v('track_samples') +
+        ' loop=' + v('loop_enabled') + ' start=' + v('loop_start_position') +
+        ' end=' + v('loop_end_position') + ' size=' + v('beatloop_size') +
+        ' slip=' + v('slip_enabled') + ' play=' + v('play') +
+        ' rate=' + v('rate') + ' sync=' + v('sync_mode') +
+        (state ? ' state=' + JSON.stringify(state) : ''));
 };
 
 XoneK2.slipLoop.press = function(group) {
@@ -254,20 +277,147 @@ XoneK2.slipLoop.press = function(group) {
         // beatloop_size, so the size is restored along with the points.
         size: engine.getValue(group, 'beatloop_size'),
     };
+    sl.debug(group, 'press', sl.held[group]);
     engine.setValue(group, 'slip_enabled', 1);
     sl.detachSlipFromLoop(group);
+    sl.debug(group, 'press-done');
 };
 
 XoneK2.slipLoop.release = function(group) {
     var sl = XoneK2.slipLoop;
     var state = sl.held[group];
     delete sl.held[group];
+    sl.debug(group, 'release', state);
     engine.setValue(group, 'slip_enabled', 0);
-    // A release without a matching press (the key was already released when
-    // supershift engaged) leaves the current loop alone.
+    // A release without a matching press (the press ended a latched slip
+    // already) leaves the current loop alone.
     if (state) {
         sl.restore(group, state);
     }
+};
+
+// Mixxx has no slip off without the jump back, and applies that jump after any seek
+// sent with it: turn slip off, then, once jumped, seek to where the playhead would
+// be by now (position on cancel, moved on at the playback speed). The jump back is
+// seen as soon as Mixxx publishes it (playposition, every ~2 audio buffers): it is
+// heard for ~1-3 buffers. A small jump back (short slip) may not be told apart: then
+// the seek comes after STEP_MS. The seek is checked 2 steps later, and done again if
+// off. The position read is up to ~2 buffers old: a playing deck may land that much
+// early, re-aligned only on a sync follower.
+// Mixxx disables the loop when the jump back leaves it: it is put back like restore()
+// does, playhead folded into it first.
+// Not handled (untested): reverse play and scratching, whose speed is not counted.
+XoneK2.slipLoop.cancel = function(group) {
+    var sl = XoneK2.slipLoop;
+    delete sl.held[group];
+    if (!engine.getValue(group, 'slip_enabled')) {
+        return;
+    }
+    var pos = engine.getValue(group, 'playposition');
+    var cancelledAt = Date.now();
+    var duration = engine.getValue(group, 'duration'); // seconds at rate 1
+    var fileBpm = engine.getValue(group, 'file_bpm');
+    var speed = 0;
+    if (engine.getValue(group, 'play')) {
+        speed = fileBpm > 0 ? engine.getValue(group, 'bpm') / fileBpm : 1;
+    }
+    var loop = {
+        enabled: engine.getValue(group, 'loop_enabled'),
+        start: engine.getValue(group, 'loop_start_position'),
+        end: engine.getValue(group, 'loop_end_position'),
+    };
+    var keepLoop = loop.enabled && loop.start >= 0 && loop.end > loop.start;
+    sl.debug(group, 'cancel', loop);
+
+    // Where the playhead would be now, without the jump back.
+    var expected = function() {
+        var p = pos;
+        if (duration > 0) {
+            p += speed * (Date.now() - cancelledAt) / 1000 / duration;
+        }
+        return keepLoop ? sl.foldIntoRange(group, p, loop.start, loop.end) : p;
+    };
+    var tolerance = duration > 0 ? sl.JUMP_TOLERANCE_S / duration : 0;
+    var samples = engine.getValue(group, 'track_samples');
+    // Is a published position away from where the playhead should be?
+    var isOff = function(value) {
+        if (keepLoop && samples > 0) {
+            // Before the jump, the playhead loops: out of the loop is the jump, even
+            // in a loop shorter than the tolerance. In it, the distance goes around.
+            var inLoop = value * samples >= loop.start && value * samples < loop.end;
+            if (!inLoop) {
+                return true;
+            }
+            var loopLength = (loop.end - loop.start) / samples;
+            var d = Math.abs(value - expected());
+            return Math.min(d, loopLength - d) > tolerance;
+        }
+        return Math.abs(value - expected()) > tolerance;
+    };
+    var seekTo = function() {
+        engine.setValue(group, 'playposition', expected());
+        if (keepLoop) {
+            engine.setValue(group, 'loop_enabled', 1); // never jumps
+        }
+    };
+    var seek = function(why) {
+        sl.disconnectCancel(group); // also stops seeing our own seek below
+        sl.debug(group, 'cancel-jumped (' + why + ')');
+        seekTo();
+        sl.runSteps(group, [
+            // Wait: a position published before the seek applied would look off.
+            function() {},
+            function() {
+                // Seeked too early (a position taken for the jump back that was
+                // not), so the jump back came after: seek again.
+                if (isOff(engine.getValue(group, 'playposition'))) {
+                    sl.debug(group, 'cancel-reseek');
+                    seekTo();
+                }
+            },
+            function() {
+                sl.debug(group, 'cancel-seeked');
+                sl.resyncPhase(group);
+            },
+            function() {
+                sl.debug(group, 'cancel-after');
+            },
+        ]);
+    };
+
+    engine.setValue(group, 'slip_enabled', 0);
+    // Fallback, if the jump back is not seen. Before the connection: runSteps drops
+    // any connection of a previous cancel.
+    sl.runSteps(group, [function() { seek('timer'); }]);
+    sl.cancelConnections[group] = engine.makeConnection(group, 'playposition', function(value) {
+        console.warn('SLIPDBG ' + group + ' pp +' + (Date.now() - cancelledAt) + 'ms ' + value);
+        if (isOff(value)) {
+            seek('jump');
+        }
+    });
+};
+
+XoneK2.slipLoop.disconnectCancel = function(group) {
+    var connection = XoneK2.slipLoop.cancelConnections[group];
+    if (connection) {
+        connection.disconnect();
+        delete XoneK2.slipLoop.cancelConnections[group];
+    }
+};
+
+// A play position (fraction of the track) moved into [start, end) (in samples),
+// keeping its phase there: it may have run past the loop end meanwhile.
+XoneK2.slipLoop.foldIntoRange = function(group, position, start, end) {
+    var samples = engine.getValue(group, 'track_samples');
+    if (samples <= 0) {
+        return position;
+    }
+    var pos = position * samples;
+    if (pos >= start && pos < end) {
+        return position;
+    }
+    var len = end - start;
+    return (start + (((pos - start) % len) + len) % len) / samples;
 };
 
 // Call with slip just turned off. Puts the saved loop points and size back now,
@@ -284,19 +434,26 @@ XoneK2.slipLoop.restore = function(group, state) {
     engine.setValue(group, 'loop_start_position', state.start);
     engine.setValue(group, 'loop_end_position', state.end);
     var restoreLoop = state.enabled && state.start >= 0 && state.end > state.start;
+    sl.debug(group, 'restore-points restoreLoop=' + restoreLoop);
 
     sl.runSteps(group, [
         function() {
             // Re-enable the loop only now: enabled before the jump, a jump past its
             // end would be caught at the loop start, losing phase.
+            sl.debug(group, 'step1');
             if (restoreLoop) {
                 sl.foldIntoLoop(group, state);
                 engine.setValue(group, 'loop_enabled', 1); // never jumps
             }
+            sl.debug(group, 'step1-done');
         },
         function() {
             sl.resyncPhase(group);
             delete sl.restoring[group];
+            sl.debug(group, 'step2-done');
+        },
+        function() {
+            sl.debug(group, 'after');
         },
     ]);
     // After runSteps, which cancels (and forgets) any previous restore.
@@ -321,6 +478,7 @@ XoneK2.slipLoop.foldIntoLoop = function(group, state) {
     if (samples > 0 && (pos < state.start || pos >= state.end)) {
         var len = state.end - state.start;
         pos = state.start + (((pos - state.start) % len) + len) % len;
+        console.warn('SLIPDBG ' + group + ' fold to ' + pos + ' = ' + (pos / samples));
         engine.setValue(group, 'playposition', pos / samples);
     }
 };
@@ -350,6 +508,7 @@ XoneK2.slipLoop.runSteps = function(group, steps) {
 };
 
 XoneK2.slipLoop.cancelSteps = function(group) {
+    XoneK2.slipLoop.disconnectCancel(group);
     if (XoneK2.slipLoop.timers[group]) {
         engine.stopTimer(XoneK2.slipLoop.timers[group]);
         XoneK2.slipLoop.timers[group] = 0;
@@ -500,19 +659,39 @@ XoneK2.Deck = function(column, deckNumber, midiChannel) {
             this.outKey = 'slip_enabled';
             this.color = XoneK2.color.red;
             this.input = function(channel, control, value, status) {
+                var group = theDeck.deckString;
                 // Use isPress (status-based, see override above), not value > 0: the
                 // K2's note-off velocity is unverified, but this file's isPress
                 // override suggests it may be non-zero on release.
                 if (this.isPress(channel, control, value, status)) {
-                    XoneK2.slipLoop.press(theDeck.deckString);
-                } else {
-                    XoneK2.slipLoop.release(theDeck.deckString);
+                    if (XoneK2.controllers[channel].isShifted) {
+                        // Its release is ignored: isDown stays false.
+                        XoneK2.slipLoop.cancel(group);
+                        return;
+                    }
+                    this.isDown = true;
+                    if (XoneK2.slipLoop.held[group]) {
+                        // Latched by a short press: this press ends it.
+                        this.pressedAt = undefined;
+                        XoneK2.slipLoop.release(group);
+                    } else {
+                        this.pressedAt = Date.now();
+                        XoneK2.slipLoop.press(group);
+                    }
+                } else if (this.isDown) {
+                    // A release whose press went to another mode is ignored.
+                    this.isDown = false;
+                    if (this.pressedAt !== undefined &&
+                        Date.now() - this.pressedAt >= XoneK2.slipLoop.LONG_PRESS_MS) {
+                        XoneK2.slipLoop.release(group);
+                    }
                 }
             };
             this.connect();
             this.trigger();
         },
         shift: function() {
+            // Keeps the unshift input, which cancels the slip when shift is held.
             // this.disconnect();
             // this.type = components.Button.prototype.types.toggle;
             // this.inKey = 'filterHighKill';
@@ -523,9 +702,11 @@ XoneK2.Deck = function(column, deckNumber, midiChannel) {
         },
         supershift: function() {
             this.disconnect();
-            // The release of a held slip key would go to beats_translate_curpos
-            // after this, leaving slip on: release it now.
-            if (XoneK2.slipLoop.held[theDeck.deckString]) {
+            // The release of a key held down would go to beats_translate_curpos
+            // after this, leaving slip on: end the slip now. A latched slip (key
+            // not down) stays on.
+            if (this.isDown) {
+                this.isDown = false;
                 XoneK2.slipLoop.release(theDeck.deckString);
             }
             delete this.input; // drop the unshift input override, use the prototype's
