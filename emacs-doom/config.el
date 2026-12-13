@@ -855,6 +855,22 @@ Otherwise, format as '@relative/path#line_number'."
          magit-insert-unpushed-to-upstream-or-recent
          magit-insert-unpulled-from-pushremote
          magit-insert-unpulled-from-upstream))
+ (defun my/magit-toggle-fold-items ()
+  "Toggle all items of the top-level section containing point.
+  If any item is folded, unfold all fully; else fold each item.
+  Then recenter."
+  (interactive)
+   (let* ((section (my/magit-top-section))
+    (items (oref section children)))
+     (unless items
+      (user-error "Section has no items"))
+     (magit-section-show section)
+     (if (seq-some #'my/magit-any-folded-p items)
+      (dolist (item items)
+       (magit-section-show item)
+       (magit-section-show-children item))
+      (mapc #'magit-section-hide items))
+     (recenter)))
  (defun my/magit-visible-only-search-h ()
   (setq-local search-invisible nil)
   (setq-local isearch-filter-predicate #'isearch-filter-visible))
@@ -873,7 +889,7 @@ Otherwise, format as '@relative/path#line_number'."
  (advice-add 'magit-section-backward :after (lambda (&rest _) (recenter 0)))
  :bind
  (:map magit-mode-map
-  ("C-S-i" . #'magit-section-cycle-diffs)
+  ("C-S-i" . #'my/magit-toggle-fold-items)
   ("t" . ghostel-new)
   ("v" . my/magit-status-fold-all))
  (:map magit-status-mode-map
