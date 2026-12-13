@@ -824,6 +824,7 @@ Otherwise, format as '@relative/path#line_number'."
  :hook
  (magit-status-mode-hook . my/show-paren-local-disable-mode)
  (magit-section-movement-hook . magit-hunk-maybe-recenter)
+ (magit-status-mode . my/magit-visible-only-search-h)
  :custom
  (magit-format-file-function #'magit-format-file-nerd-icons)
  :config
@@ -854,6 +855,9 @@ Otherwise, format as '@relative/path#line_number'."
          magit-insert-unpushed-to-upstream-or-recent
          magit-insert-unpulled-from-pushremote
          magit-insert-unpulled-from-upstream))
+ (defun my/magit-visible-only-search-h ()
+  (setq-local search-invisible nil)
+  (setq-local isearch-filter-predicate #'isearch-filter-visible))
  (defun my/show-paren-local-disable-mode ()
   (show-paren-local-mode -1))
  (defun my/magit-status-fold-all ()
