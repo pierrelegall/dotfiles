@@ -89,6 +89,6 @@ set -U ERL_AFLAGS "-kernel shell_history enabled"
 # Emacs specific Fish config
 # Note: This need to be at the end to work properly
 if test -n $INSIDE_EMACS
-  source $HOME/.dotfiles/fish/emacs-vterm.fish
+    source $HOME/.dotfiles/fish/emacs-vterm.fish
 end
 
