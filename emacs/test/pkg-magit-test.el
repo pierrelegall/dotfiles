@@ -87,6 +87,23 @@
  (should (eq (keymap-lookup magit-mode-map "C-S-i") #'my/magit-toggle-fold-items))
  (should (eq (keymap-lookup magit-status-mode-map "i") #'magit-section-toggle)))
 
+(ert-deftest magit/move-between-top-sections ()
+ "C-S-n and C-S-p move from one top-level section to the next."
+ (should (eq (keymap-lookup magit-status-mode-map "C-S-n") #'my/magit-section-forward-top))
+ (should (eq (keymap-lookup magit-status-mode-map "C-S-p") #'my/magit-section-backward-top))
+ (my-test/with-magit-status
+  (let ((tops (oref magit-root-section children)))
+   (goto-char (point-min))
+   (my/magit-section-forward-top)
+   (should (eq (magit-current-section) (nth 1 tops)))
+   ;; From inside a section: back to its start, then to the previous one.
+   (forward-line 1)
+   (my/magit-section-backward-top)
+   (should (eq (magit-current-section) (nth 1 tops)))
+   (my/magit-section-backward-top)
+   (should (eq (magit-current-section) (nth 0 tops)))
+   (should-error (my/magit-section-backward-top) :type 'user-error))))
+
 (ert-deftest magit-todos/on-with-magit ()
  "TODO items show in Magit status once Magit is loaded."
  (should magit-todos-mode))

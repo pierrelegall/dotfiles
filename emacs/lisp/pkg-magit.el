@@ -3,7 +3,7 @@
 ;;; Commentary:
 
 ;; Magit in the current window, quiet highlighting, a short status
-;; header, and commands to fold the status buffer.
+;; header, and commands to fold and move through the status buffer.
 
 ;;; Code:
 
@@ -20,6 +20,8 @@
 (declare-function magit-section-show-children "magit-section")
 (declare-function magit-section-show-level-2-all "magit-section")
 (declare-function magit-status-setup-buffer "magit-status")
+(declare-function magit-section-goto "magit-section")
+(defvar magit-root-section)
 
 (defun my/magit-display-buffer (buffer)
  "Display Magit BUFFER in the selected window."
@@ -74,6 +76,30 @@ Then recenter."
   (when (eq (window-buffer) (current-buffer))
    (recenter))))
 
+(defun my/magit-top-sections ()
+ "Return the top-level sections of the current Magit buffer."
+ (my/magit-slot magit-root-section 'children))
+
+(defun my/magit-section-forward-top ()
+ "Move to the next top-level section, such as Staged changes."
+ (interactive)
+ (let ((next (cadr (memq (my/magit-top-section) (my/magit-top-sections)))))
+  (unless next
+   (user-error "No next section"))
+  (magit-section-goto next)))
+
+(defun my/magit-section-backward-top ()
+ "Move to the start of the top-level section containing point.
+At its start already, move to the previous top-level section."
+ (interactive)
+ (let ((section (my/magit-top-section)))
+  (if (> (point) (my/magit-slot section 'start))
+   (magit-section-goto section)
+   (let ((previous (cadr (memq section (reverse (my/magit-top-sections))))))
+    (unless previous
+     (user-error "No previous section"))
+    (magit-section-goto previous)))))
+
 (use-package magit
  :ensure t
  :hook
@@ -119,6 +145,8 @@ Then recenter."
   ("C-S-i" . my/magit-toggle-fold-items)
   ("v" . my/magit-status-fold-all)
   :map magit-status-mode-map
+  ("C-S-n" . my/magit-section-forward-top)
+  ("C-S-p" . my/magit-section-backward-top)
   ("i" . magit-section-toggle)
   ("I" . magit-gitignore)))
 
