@@ -2,4 +2,4 @@
 
 cd "$(dirname "$0")"
 
-ln -v -i -s -T $PWD/init.el $HOME/.emacs
+ln -v -i -s -T "$PWD" "${XDG_CONFIG_HOME:-$HOME/.config}/emacs"

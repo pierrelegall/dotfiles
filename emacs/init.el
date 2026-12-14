@@ -1,53 +1,128 @@
-(setq ido-enable-flex-matching t)
-(setq ido-everywhere t)
-(ido-mode 1)
-(load-theme 'misterioso)
-(menu-bar-mode -1)
-(toggle-scroll-bar -1)
-(tool-bar-mode -1)
-(add-to-list 'default-frame-alist '(font . "Ubuntu Mono 14"))
-;;(add-to-list 'default-frame-alist '(height . 40))
-;;(add-to-list 'default-frame-alist '(width . 80))
-(setq-default indicate-empty-lines t)
-(setq inhibit-splash-screen t)
-(setq inhibit-startup-screen t)
-(setq tab-width 2)
-(setq ring-bell-function (lambda () nil))
-(setq auto-save-default nil)
-(setq make-backup-files nil)
-(setq backup-by-copying nil)
-(add-hook 'write-file-function 'delete-trailing-whitespace)
-(fset 'yes-or-no-p 'y-or-n-p)
-(setq-default indent-tabs-mode nil)
-(setq-default tab-width 2)
-(setq-default message-log-max nil)
-(delete-selection-mode t)
-(show-paren-mode t)
-(setq shift-select-mode nil)
-(setq select-enable-clipboard t)
-(setq interprogram-paste-function 'x-cut-buffer-or-selection-value)
-(setq-default truncate-lines t)
-(setq mouse-wheel-follow-mouse (quote t))
-(setq mouse-wheel-mode t)
-(setq mouse-wheel-progressive-speed nil)
-(setq mouse-wheel-scroll-amount (quote (3 ((shift) . 1))))
-(if (>= emacs-major-version 26)
-    (add-hook 'prog-mode-hook #'display-line-numbers-mode)
-  (add-hook 'prog-mode-hook #'linum-mode))
-(global-auto-revert-mode)
-(global-set-key (kbd "C-h") (kbd "<backspace>"))
-(global-set-key (kbd "C-S-h") (kbd "C-<backspace>"))
-(global-set-key (kbd "C-x C-k") 'kill-this-buffer)
-(global-set-key (kbd "C-h") 'backward-delete-char-untabify) ; remaping is better
-(global-set-key (kbd "C-;") 'comment-dwim)
-(global-set-key (kbd "C-S-l") 'visual-line-mode)
-(global-set-key (kbd "C-<") 'beginning-of-buffer)
-(global-set-key (kbd "C->") 'end-of-buffer)
-(define-prefix-command 'leader-key-map)
-(global-set-key (kbd "C-t") 'leader-key-map)
-(define-key leader-key-map (kbd "<SPC>") 'execute-extended-command)
-(define-key leader-key-map (kbd "r") 'rectangle-mark-mode)
-(global-set-key (kbd "C-+") 'text-scale-increase)
-(global-set-key (kbd "C--") 'text-scale-decrease)
-;; (global-set-key [remap kill-region] 'kill-ring-save)
-;; (global-set-key [remap kill-ring-save] 'kill-region)
+;;; init.el --- Entry point: load modules in order -*- lexical-binding: t; -*-
+
+;;; Commentary:
+
+;; Every module lives in lisp/ and `provide's a feature named after
+;; its file.  `core-*' modules hold settings that belong to no package,
+;; `pkg-*' modules configure one package each, `lang-*' modules
+;; configure one language each, `doomport-*' modules bring back what
+;; one Doom Emacs module gave.
+
+;;; Code:
+
+(defconst my/lisp-directory (expand-file-name "lisp/" user-emacs-directory)
+ "Directory holding the configuration's modules.")
+
+(add-to-list 'load-path my/lisp-directory)
+
+(defvar my/strict-loading (getenv "MY_EMACS_STRICT")
+ "When non-nil, an error in a module stops loading.
+Otherwise the error is reported as a warning and the remaining
+modules still load.")
+
+(defconst my/modules
+ '(core-packages
+   core-defaults
+   core-ui
+   core-windows
+   core-commands
+   core-keys
+   core-dashboard
+   pkg-autorevert
+   pkg-winner
+   pkg-doom-themes
+   pkg-doom-nano-modeline
+   pkg-spacious-padding
+   pkg-pulsar
+   pkg-goggles
+   pkg-ultra-scroll
+   pkg-olivetti
+   pkg-rainbow-delimiters
+   pkg-rotate
+   pkg-hl-todo
+   pkg-eros
+   pkg-project
+   pkg-nerd-icons
+   pkg-isearch
+   pkg-isearch-dabbrev
+   pkg-expreg
+   pkg-dired
+   pkg-dired-subtree
+   pkg-nerd-icons-dired
+   pkg-magit
+   pkg-magit-todos
+   pkg-diff-hl
+   pkg-ghostel
+   pkg-editorconfig
+   pkg-eglot
+   pkg-mise
+   pkg-eldoc
+   pkg-treesit
+   pkg-apheleia
+   pkg-org
+   pkg-markdown-ts-mode
+   pkg-markdown-indent-mode
+   pkg-notmuch
+   pkg-vertico
+   pkg-orderless
+   pkg-fussy
+   pkg-consult
+   pkg-corfu
+   pkg-nerd-icons-completion
+   lang-elixir
+   lang-rust
+   lang-java
+   lang-kotlin
+   lang-javascript
+   lang-svelte
+   lang-erlang
+   lang-shell
+   lang-fish
+   lang-nushell
+   lang-web
+   lang-json
+   lang-yaml
+   lang-docker
+   lang-toml
+   doomport-core
+   doomport-default
+   doomport-vertico
+   doomport-undo
+   doomport-vc
+   doomport-lookup
+   doomport-org
+   doomport-data
+   doomport-emacs-lisp)
+ "Modules to load, in order.")
+
+(defvar my/module-errors nil
+ "Alist of (MODULE . ERROR) for modules that failed to load.")
+
+(defun my/require-module (module)
+ "Require MODULE from `my/lisp-directory'.
+Naming the file skips the `load-path' search: package directories
+come first in it.
+
+When installing (see `my/install-packages'), load the source: a
+compiled module has no `:ensure' left in it, since `use-package'
+runs it at compile time, when `core-packages' makes it do nothing."
+ (let ((file (expand-file-name (symbol-name module) my/lisp-directory)))
+  (require module
+   (if (getenv "MY_EMACS_INSTALL") (concat file ".el") file))))
+
+(defun my/load-module (module)
+ "Require MODULE, recording and reporting any error.
+See `my/strict-loading'."
+ (if my/strict-loading
+  (my/require-module module)
+  (condition-case err
+   (my/require-module module)
+   (error
+    (push (cons module err) my/module-errors)
+    (display-warning 'init
+     (format "Module %s failed: %s" module (error-message-string err))
+     :error)))))
+
+(mapc #'my/load-module my/modules)
+
+;;; init.el ends here

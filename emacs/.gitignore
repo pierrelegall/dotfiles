@@ -1,0 +1,15 @@
+/custom.el
+/elpa/
+/eln-cache/
+/auto-save-list/
+/transient/
+/tree-sitter/
+*.elc
+/recentf.eld
+/package-quickstart.el
+/package-quickstart.elc
+/var/
+/history
+/places
+/projects.eld
+/tramp

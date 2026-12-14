@@ -1,0 +1,70 @@
+# `mise run check` runs every check, `mise run emacs` tries the configuration.
+# `mise tasks` lists the tasks.
+
+# Variables for the tasks only: [env] would be exported to every shell
+# and Emacs buffer in this directory.
+[vars]
+emacs = "{{ get_env(name='EMACS', default='emacs') }}"
+batch = "{{ get_env(name='EMACS', default='emacs') }} -Q --batch --init-directory={{ config_root }} -l test/isolate.el"
+
+[tasks.check]
+description = "Compile, lint, test and time the startup, stopping at the first failure"
+# One after the other: the startup time must not share the machine
+# with the tests.
+run = """
+mise run compile
+mise run lint
+mise run test
+mise run startup
+"""
+
+[tasks.deps]
+description = "Install packages and grammars, then compile"
+run = """
+MY_EMACS_STRICT=1 MY_EMACS_INSTALL=1 {{ vars.batch }} -l early-init.el -l init.el \\
+  --eval "(progn (require 'package) (package-quickstart-refresh))"
+mise run compile
+"""
+
+[tasks.compile]
+description = "Byte-compile lisp/"
+run = """
+{{ vars.batch }} -l early-init.el -L lisp -f batch-byte-compile lisp/*.el
+"""
+
+[tasks.lint]
+description = "Compile warnings, docstrings and indentation"
+run = """
+{{ vars.batch }} -l test/lint.el
+"""
+
+[tasks.indent]
+description = "Re-indent files that do not follow .dir-locals.el"
+run = """
+FIX=1 {{ vars.batch }} -l test/lint.el
+"""
+
+[tasks.test]
+description = "Run the tests, or those matching an ERT selector"
+usage = 'arg "[selector]" help="ERT selector, such as lang/ or \"(not (tag :slow))\""'
+run = """
+SELECTOR="${usage_selector:-$SELECTOR}" {{ vars.batch }} -l test/run-tests.el
+"""
+
+[tasks.test-fast]
+description = "Run the tests not tagged :slow"
+run = """
+SELECTOR='(not (tag :slow))' {{ vars.batch }} -l test/run-tests.el
+"""
+
+[tasks.startup]
+description = "Check the startup time against its budget"
+run = """
+{{ vars.batch }} -l test/startup.el
+"""
+
+[tasks.emacs]
+description = "Start Emacs with this configuration"
+run = """
+{{ vars.emacs }} --init-directory={{ config_root }}
+"""
