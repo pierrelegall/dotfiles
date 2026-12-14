@@ -30,6 +30,7 @@ modules still load.")
    core-dashboard
    pkg-autorevert
    pkg-winner
+   pkg-tramp
    pkg-doom-themes
    pkg-doom-nano-modeline
    pkg-spacious-padding
