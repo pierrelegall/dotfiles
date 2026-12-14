@@ -1025,6 +1025,22 @@ XoneK2.EffectUnit = function (column, unitNumber, midiChannel, deckControlled) {
     focused: XoneK2.color.amber,
   })
 
+  // Override the Components defaults for the effect knobs: shift + turn must
+  // not change the loaded effect, and the knobs set the effect meta knobs
+  // without soft takeover.
+  libraryEffectUnit.knobs.forEachComponent((knob) => {
+    knob.unshift = function () {
+      this.input = function (_channel, _control, value) {
+        if (this.MSB !== undefined) {
+          value = (this.MSB << 7) + value
+        }
+        this.inSetParameter(this.inValueScale(value))
+      }
+    }
+    knob.shift = function () {}
+    knob.unshift()
+  })
+
   const unitString = `[EffectRack1_EffectUnit${unitNumber}]`
 
   this.hadParametersShowing = engine.getValue(unitString, "show_parameters")
