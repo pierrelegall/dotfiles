@@ -1,0 +1,10 @@
+[tools]
+nushell = "latest"
+rust = "latest"
+elixir = "latest"
+erlang = "latest"
+expert = "latest"
+claude = "latest"
+
+[settings]
+experimental = true

@@ -1,0 +1,5 @@
+#!/usr/bin/env sh
+
+cd "$(dirname "$0")"
+
+ln -v -i -s -T $PWD/config.toml $HOME/.config/mise/config.toml
