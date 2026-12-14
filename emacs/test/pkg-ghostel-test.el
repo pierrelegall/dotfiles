@@ -25,6 +25,14 @@
    (my/ghostel-delete-forward-word))
   (should (equal sent '("d" "meta")))))
 
+(ert-deftest ghostel/backspace-word-sends-meta-backspace ()
+ "C-S-h sends M-backspace, which deletes the previous word in the shell."
+ (let (sent)
+  (cl-letf (((symbol-function 'ghostel-send-key)
+             (lambda (&rest args) (setq sent args))))
+   (my/ghostel-backspace-word))
+  (should (equal sent '("backspace" "meta")))))
+
 (ert-deftest ghostel/kill-idle-buffers ()
  "Idle terminals are killed, busy ones and other buffers stay."
  (let ((idle (generate-new-buffer "idle"))
@@ -49,6 +57,8 @@
  (should (eq (keymap-lookup global-map "C-t o T") #'ghostel-project-new))
  (should (eq (keymap-lookup global-map "C-t y") #'ghostel-list-buffers))
  (should (eq (keymap-lookup my/dashboard-mode-map "t") #'ghostel-new))
+ (should (eq (keymap-lookup ghostel-semi-char-mode-map "C-S-h")
+          #'my/ghostel-backspace-word))
  (should (eq (keymap-lookup ghostel-semi-char-mode-map "C-S-d")
           #'my/ghostel-delete-forward-word))
  (should (eq (keymap-lookup ghostel-semi-char-mode-map "C-j") #'woman))
@@ -71,6 +81,7 @@
                      ("C-q" . my/kill-this-buffer)
                      ("C-j" . woman)
                      ("C-." . ghostel-copy-mode)
+                     ("C-S-h" . my/ghostel-backspace-word)
                      ("C-S-d" . my/ghostel-delete-forward-word)
                      ("C-a" . ghostel--send-event)
                      ("C-w" . ghostel--send-event)))

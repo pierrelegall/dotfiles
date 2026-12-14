@@ -3,8 +3,9 @@
 ;;; Commentary:
 
 ;; Ghostel terminals running fish, named after their title.  Most
-;; window and buffer keys, and the C-t leader, stay with Emacs.  C-S-d
-;; deletes the next word in the shell, as it does in buffers.
+;; window and buffer keys, and the C-t leader, stay with Emacs.  C-S-h
+;; and C-S-d delete the previous and next word in the shell, as they do
+;; in buffers.
 
 ;;; Code:
 
@@ -20,6 +21,11 @@
  "Return the buffer name for a terminal titled TITLE."
  (when title
   (format "Term: %s" title)))
+
+(defun my/ghostel-backspace-word ()
+ "Delete the previous word on the shell command line."
+ (interactive)
+ (ghostel-send-key "backspace" "meta"))
 
 (defun my/ghostel-delete-forward-word ()
  "Delete the next word on the shell command line."
@@ -69,6 +75,7 @@
   ("C-o" . nil)
   ("C-v" . nil)
   ("C-q" . nil)
+  ("C-S-h" . my/ghostel-backspace-word)
   ("C-S-d" . my/ghostel-delete-forward-word)))
 
 ;; A terminal from Magit, in the repository.
