@@ -1,9 +1,6 @@
 # Bashrc
 
-source $HOME/.dotfiles/bash/includes/exports.sh
-source $HOME/.dotfiles/bash/includes/aliases.sh
-source $HOME/.dotfiles/bash/includes/plugins.sh
-source $HOME/.dotfiles/bash/includes/terminal-options.sh
+source $HOME/.dotfiles/bash/aliases.sh
 
 # Mise
 MISE_BIN=$(command -pv mise)
@@ -18,10 +15,3 @@ fi
 
 # Config below enabled only for interactive shells
 if [ $TERM = "dumb" ]; then return 0; fi
-
-# Starship
-STARSHIP_BIN=$(command -pv starship)
-if [ -f $STARSHIP_BIN ]; then
-  eval "$($STARSHIP_BIN init bash)"
-  STARSHIP_ENABLED=1
-fi

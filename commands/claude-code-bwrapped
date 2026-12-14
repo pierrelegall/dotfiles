@@ -1,19 +1,24 @@
 #!/usr/bin/sh
 
-# Claude Code Bwrapped
-
-# Run Claude Code in a sandboxed bubblewrap environment.
-# This script runs Claude in bubblewrap with filesystem isolation
-# while maintaining access to current directory and Claude configuration.
+# claude-code-bwrapped
+# -> run Claude Code in a sandboxed bubblewrap environment.
 
 set -euo pipefail
 
 # Capture current environment
 CURRENT_DIR="$(pwd)"
-CLAUDE_BIN=$(command -pv claude)
+CLAUDE_BIN=$(command -v claude) || CLAUDE_BIN=
+
+if [ ! -x "$CLAUDE_BIN" ]; then
+  echo "⚠ claude command not found."
+  exit 1
+fi
+
+mkdir -p "$HOME/.claude" "$HOME/.claude"
+touch "$HOME/.claude.json"
 
 # Check and prompt if running in an risky directory
-# $HOME itself and outside HOME are considered risky
+# $HOME root and outside HOME are considered risky
 if ! [[ "$CURRENT_DIR" =~ ^"$HOME"/.+ ]]; then
   echo "⚠ You are about to run Claude in a risky directory."
   echo -e "Current directory: \033[1;33m$CURRENT_DIR\033[0m"
@@ -40,7 +45,6 @@ BWRAP_ARGS=(
   --cap-drop ALL
 
   # Mount system directories
-  --ro-bind-try /opt/claude-code/bin/claude /opt/claude-code/bin/claude
   --ro-bind /bin /bin
   --ro-bind /sbin /sbin
   --ro-bind /usr /usr
@@ -67,28 +71,20 @@ BWRAP_ARGS=(
   --ro-bind-try /dev/pts /dev/pts
 
   # Bind Claude files
-  --bind-try "$HOME/.claude" "$HOME/.claude"
-  --bind-try "$HOME/.claude.json" "$HOME/.claude.json"
-  --bind-try "$HOME/.config/claude" "$HOME/.config/claude"
-  
-  # Bind some home directories (personal dev env)
+  --bind "$HOME/.claude" "$HOME/.claude"
+  --bind "$HOME/.claude.json" "$HOME/.claude.json"
+
+  # Bind Mise directory
   --ro-bind $HOME/.local/share/mise $HOME/.local/share/mise
-  --ro-bind $HOME/.mix $HOME/.mix
-  --ro-bind $HOME/.node_modules $HOME/.node_modules
-  --ro-bind $HOME/.rustup $HOME/.rustup
 
   # Bind current working directory
   --bind "$CURRENT_DIR" "$CURRENT_DIR"
   --chdir "$CURRENT_DIR"
+
+  # Environment variable
+  --setenv OPENSPEC_TELEMETRY 0
 )
 
-# Run in a bubblewrap sandbox
 echo "Starting claude in bubblewrap sandbox…"
-if [ -x $CLAUDE_BIN ]; then
-  bwrap "${BWRAP_ARGS[@]}" $CLAUDE_BIN "$@"
-elif npx claude --version &>/dev/null; then
-  bwrap "${BWRAP_ARGS[@]}" npx claude "$@"
-else
-  echo "⚠ Nor Claude Code binary nor Node package command found."
-  exit 1
-fi
+
+bwrap "${BWRAP_ARGS[@]}" $CLAUDE_BIN "$@"

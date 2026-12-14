@@ -5,6 +5,10 @@ elixir = "latest"
 erlang = "latest"
 expert = "latest"
 claude = "latest"
+starship = "latest"
+fd = "latest"
+rg = "latest"
+zoxide = "latest"
 
 [settings]
 experimental = true
