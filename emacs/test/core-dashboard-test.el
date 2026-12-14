@@ -36,10 +36,14 @@
   (let* ((lines (split-string (buffer-string) "\n"))
          (first (seq-position lines (car my/dashboard-banner)
                  (lambda (line banner) (string-suffix-p banner line))))
-         (indent (- (length (nth first lines))
-                  (length (car my/dashboard-banner)))))
+         (start (save-excursion
+                 (goto-char (point-min))
+                 (forward-line first)
+                 (point))))
    (should (= first (/ (- (window-body-height) (length my/dashboard-banner)) 2)))
-   (should (= indent (/ (- (window-body-width) 30) 2))))))
+   ;; Centered by the display engine, whatever the window margins.
+   (should (equal (get-text-property start 'display)
+            '(space :align-to (- center 15.0)))))))
 
 (ert-deftest dashboard/redraws-on-revert ()
  "Reverting the dashboard redraws the banner."

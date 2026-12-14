@@ -45,12 +45,16 @@ WINDOW defaults to a window showing the dashboard, or the selected one."
  (let* ((window (or window (get-buffer-window nil t) (selected-window)))
         (banner-width (apply #'max (mapcar #'string-width my/dashboard-banner)))
         (top (max 0 (/ (- (window-body-height window) (length my/dashboard-banner)) 2)))
-        (left (max 0 (/ (- (window-body-width window) banner-width) 2)))
+        ;; Aligned to the center of the text area by the display
+        ;; engine, not padded with spaces: margins set by
+        ;; `olivetti-mode' after the drawing then keep it centered.
+        (indent (propertize " " 'display
+                 `(space :align-to (- center ,(/ banner-width 2.0)))))
         (inhibit-read-only t))
   (erase-buffer)
   (insert (make-string top ?\n))
   (dolist (line my/dashboard-banner)
-   (insert (make-string left ?\s)
+   (insert indent
     (propertize line 'face 'my/dashboard-banner)
     "\n"))
   (goto-char (point-min))))
